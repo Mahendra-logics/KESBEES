@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Keystroke Logging</title>
+<link rel="stylesheet" href="static/w3.css" />
+<style>
+body { font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif; background-color: #f7f7f7; margin: 0; padding: 20px; }
+.w3-container { margin-bottom: 20px; }
+.w3-card { background-color: #fff; box-shadow: 0 0 10px rgba(0,0,0,0.2); padding: 8px; border-radius: 8px; cursor: pointer; border: 2px solid #009688; box-sizing: border-box; }
+.w3-row { display: flex; }
+.w3-col { flex: 1; box-sizing: border-box; }
+h1, h2 { color: #009688; }
+p { color: #333; line-height: 1.6; }
+.form-label { display: block; margin-bottom: 8px; color: #009688; font-weight: bold; }
+.form-input { width: 100%; padding: 12px; box-sizing: border-box; margin-bottom: 20px; border: 1px solid #009688; border-radius: 6px; transition: border-color 0.3s ease; }
+.form-input:focus { border-color: #00796b; }
+.form-button { background-color: #009688; color: white; padding: 12px 20px; border: none; border-radius: 6px; cursor: pointer; transition: background-color 0.3s ease; }
+.form-button:hover { background-color: #00796b; }
+#liveCamera { width: 200px; height: 125px; border-radius: 8px; cursor: pointer; border: 5px solid #009688; box-sizing: border-box; }
+#score { color: #27ae60; font-weight: bold; font-size: 1.2em; }
+#counter { color: #e74c3c; font-weight: bold; font-size: 1.5em; }
+#submitBtn, #endBtn, #startBtn, #closeBtn { padding: 10px 20px; background-color: #009688; color: white; border: none; border-radius: 3px; cursor: pointer; transition: background-color 0.3s ease; }
+#submitBtn:hover, #endBtn:hover, #startBtn:hover, #closeBtn:hover { background-color: #00796b; }
+#submitBtn:disabled, #endBtn:disabled, #startBtn:disabled, #closeBtn:disabled { background-color: #aaa; color: #666; cursor: not-allowed; display: none; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-converter"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/face-detection"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/face-landmarks-detection"></script>
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+</head>
+<body>
+<div class="w3-container w3-card">
+<div class="w3-row">
+<h1>Keystroke Powered Essay Examination (<span id="rm">Mock Test</span>)</h1>
+<div class='w3-row'>
+<div class="w3-col w3-card" style="margin: 10px;">
+<span class="w3-text-indigo">Name: </span>{{data.Name}}<br>
+<span class="w3-text-indigo">Registration No: </span>{{data.reg_id}}<br>
+<span class="w3-text-green">Time Left: <span id="counter">03:00</span></span>
+</div>
+<div class="w3-col">
+<video id="liveCamera" style="margin: 10px;" autoplay playsinline></video>
+</div>
+</div>
+</div>
+<div class="w3-card w3-form">
+<form action="/predict_datapoint" method="post">
+<div class="w3-row">
+<div class="w3-col s-6">
+<label for="container prompt" class="form-label"><h3>Prompt</h3></label>
+<div class="w3-container prompt w3-card w3-white" style="width: 425px; height: 450px; overflow: auto">
+<p>Question</p>
+<p id='q'></p>
+<h6>Instructions</h6>
+<p>1. Write at least 200 words.</p>
+<p>2. Write at least 3 paragraphs.</p>
+<p>3. Time Limit is 30 minutes.</p>
+</div>
+</div>
+<div class="w3-col s-6">
+<label for="text-area-container" class="form-label"><h3>Enter your response:</h3></label>
+<div class="w3-container text-area-container w3-card w3-white" style="width: 1000px; height: 450px">
+<textarea id="textArea" rows="16" cols="130" placeholder="Click start to begin the mock test." name="keystroke_logs" disabled="true" onselectstart="return false" onpaste="return false;" onCopy="return false" onCut="return false" onDrag="return false" onDrop="return false" autocomplete="off"></textarea>
+<input id="startBtn" type="submit" value="Start" class="w3-button w3-green w3-left" required disabled="true" />
+<input class="w3-button w3-green w3-left" id="submitBtn" type="submit" value="Submit" required disabled="true" />
+<input id="closeBtn" type="submit" value="Exit" class="w3-button w3-red w3-right" required />
+</div>
+</div>
+</div>
+</form>
+</div>
+<br />
+<div class="w3-container w3-card">
+<h4>The evaluated score is <span id="score"></span></h4>
+</div>
+<video id="screen" width="250" height="250" style="display: none" type='hidden'></video>
+<canvas id="capturedImage" width="250" height="250" style="display: none" type='hidden'></canvas>
+</div>
+
+<script type="module">
+let characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789?!@#$%^&*()_+=-":;,<.>';
+
+function generateUniqueCharacterSequence(registrationId) {
+const lowercase = 'abcdefghijklmnopqrstuvwxyz';
+const uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const numbers = '0123456789';
+const special = '!@#$%^&*()_+-=[]{}|;:",.<>?/';
+let allChars = lowercase + uppercase + numbers + special;
+const timestamp = Date.now();
+const seedString = registrationId + timestamp.toString();
+let seed = 0;
+for (let i = 0; i < seedString.length; i++) {
+seed += seedString.charCodeAt(i);
+}
+let chars = allChars.split('');
+for (let i = chars.length - 1; i > 0; i--) {
+const j = (seed * (i + 1)) % chars.length;
+[chars[i], chars[j]] = [chars[j], chars[i]];
+seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+}
+return chars.join('');
+}
+
+const keyboardLayout = {
+left: ['Tab','CapsLock','Shift','Control','Alt','Windows','Fn','A','S','D','Q','W','E','Z','X','C','a','s','d','q','w','e','z','x','c','1','2','3','4','!','@','#','$'],
+right: ['Enter','Backspace','Delete','Shift','Control','Alt','Windows','Up','Down','Left','Right','I','H','L','l','P','p','K','k','i','h','9','0','(',')'],
+center: ['Space','B','b','n','m','r','t','f','g','v','c','u','y','h','N','M','R','T','F','G','V','C','U','Y','H','J',',','.','b','n','m','5','6','7','8','%','^','&','*']
+};
+
+let screen_pixels, screen_size, cam_pixels, frame_rate;
+const video = document.getElementById('liveCamera');
+const canvas = document.getElementById('capturedImage');
+let screen = document.getElementById('screen');
+const ctx = canvas.getContext('2d', {willReadFrequently: true});
+
+let cam_height = parseInt("{{data.cam_pixels}}".split('X')[1]) || 720;
+let frame_rate_val = parseInt("{{data.frame_rate}}") || 30;
+
+let constraintObj = {
+audio: true,
+video: {
+facingMode: "user",
+width: {min: 640, ideal: 1280, max: 1920},
+height: {min: 480, ideal: cam_height, max: 1080},
+frameRate: {ideal: frame_rate_val, max: 30}
+}
+};
+
+let displayMediaOptions = {
+video: {displaySurface: "browser"},
+audio: {suppressLocalAudioPlayback: false},
+preferCurrentTab: false,
+selfBrowserSurface: "exclude",
+systemAudio: "include",
+surfaceSwitching: "include",
+monitorTypeSurfaces: "include"
+};
+
+let score = document.getElementById('score');
+let keystrokeLog = [], directionLog = [], landmarklog1 = [], landmarklog2 = [], dataset = [], sim_data = [];
+let reg_id, name, email_id;
+let eventid = 1, previousText = '', startTime = 0, wordCount = 0, paragraphCount = 0;
+let upTime, actionTime, position, newText, words, paragraphs, textChange = '', activity;
+let timer, count;
+let xEye, yEye, xHead, yHead;
+let actual_dir = 'center', pred_dir;
+let marks = "Not yet calculated";
+let otherUserStrikeCount = 0;
+const MAX_STRIKES = 2;
+
+let tabSwitchCount = 0, faceAbsenceCount = 0;
+let noFaceTimer = null, noFaceSeconds = 0;
+let examPaused = false, examTerminated = false;
+const MAX_VIOLATIONS = 1;
+const NO_FACE_LIMIT = 10;
+
+let textArea = document.getElementById('textArea');
+let question = document.getElementById('q');
+let submitBtn = document.getElementById('submitBtn');
+let startBtn = document.getElementById('startBtn');
+let closeBtn = document.getElementById('closeBtn');
+let mode = "mock";
+let realExamQuestion = "{{data.question}}";
+
+let downTime = 0, logEntry, dirEntry, landmarkEntry1, landmarkEntry2, dataEntry;
+let stream, screenStream, mediaRecorder_screen, mediaRecorder;
+let chunks = [], screen_chunks = [], blob, screen_blob;
+
+const modelPath_eye = 'static/models/eye/model.json';
+const modelPath_head = 'static/models/head/model.json';
+let eyegazeModel, headgazeModel, landmark_model, detector;
+let faces, faces_1, faces_2;
+let lix1,liy1,lix2,liy2,rix1,riy1,rix2,riy2,lex1,ley1,lex2,ley2,rex1,rey1,rex2,rey2,lix,liy,rix,riy,lex,ley,rex,rey;
+let break_point = 0;
+const detectorConfig = {runtime: 'tfjs', refineLandmarks: true};
+const estimationConfig = {flipHorizontal: false};
+
+Promise.all([
+faceapi.nets.ssdMobilenetv1.loadFromUri('static/models'),
+faceapi.nets.faceLandmark68Net.loadFromUri('static/models'),
+faceapi.nets.faceRecognitionNet.loadFromUri('static/models')
+]).then();
+
+async function load_model() {
+landmark_model = await faceLandmarksDetection.SupportedModels.MediaPipeFaceMesh;
+detector = await faceLandmarksDetection.createDetector(landmark_model, detectorConfig);
+console.log("Landmark model loaded.");
+startBtn.style.display = 'block';
+startBtn.disabled = false;
+alert("Start the exam");
+}
+
+import vision from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3";
+const {FaceLandmarker, FilesetResolver} = vision;
+let faceLandmarker, runningMode = "IMAGE", faceLandmarkerResult;
+
+async function createFaceLandmarker() {
+const filesetResolver = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm");
+faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
+baseOptions: {
+modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+delegate: "CPU"
+},
+outputFaceBlendshapes: true,
+runningMode,
+numFaces: 3
+});
+console.log("Face Landmarker model loaded");
+}
+
+function calculateSimilarity(dataEntry1, dataEntry2) {
+const nonNumericProperties = ['key','actual_dir','reg_id'];
+const properties = Object.keys(dataEntry1).filter(prop => !nonNumericProperties.includes(prop));
+let num = 0, den1 = 0, den2 = 0;
+for (const prop of properties) {
+num += dataEntry1[prop] * dataEntry2[prop];
+den1 += dataEntry1[prop] * dataEntry1[prop];
+den2 += dataEntry2[prop] * dataEntry2[prop];
+}
+return num / (Math.sqrt(den1 * den2));
+}
+
+function findMostSimilarObject(sim_data, newDataEntry) {
+let maxSimilarity = -Infinity, mostSimilarObject = null;
+for (const dataEntry of sim_data) {
+const similarity = calculateSimilarity(newDataEntry, dataEntry);
+if (similarity > maxSimilarity) {
+maxSimilarity = similarity;
+mostSimilarObject = dataEntry;
+}
+}
+return {mostSimilarObject, maxSimilarity};
+}
+
+let features;
+async function drawBlendShapes(el, e2, blendShapes, faces) {
+if (faces.length > 1 || blendShapes.length > 1) {
+alert('Two faces were detected');
+}
+features = {};
+await blendShapes[0].categories.map((shape) => {
+features[shape.categoryName] = +shape.score * 100;
+});
+let i = 0;
+await faces[0].keypoints.map((point) => {
+if (i == 474) { lix1 = point.x; liy1 = point.y; features[i+'x'] = point.x; features[i+'y'] = point.y; features[i+'z'] = point.z; }
+if (i == 476) { lix2 = point.x; liy2 = point.y; features[i+'x'] = point.x; features[i+'y'] = point.y; features[i+'z'] = point.z; }
+if (i == 469) { rix1 = point.x; riy1 = point.y; features[i+'x'] = point.x; features[i+'y'] = point.y; features[i+'z'] = point.z; }
+if (i == 471) { rix2 = point.x; riy2 = point.y; features[i+'x'] = point.x; features[i+'y'] = point.y; features[i+'z'] = point.z; }
+if (i == 263) { lex1 = point.x; ley1 = point.y; features[i+'x'] = point.x; features[i+'y'] = point.y; features[i+'z'] = point.z; }
+if (i == 362) { lex2 = point.x; ley2 = point.y; features[i+'x'] = point.x; features[i+'y'] = point.y; features[i+'z'] = point.z; }
+if (i == 33) { rex1 = point.x; rey1 = point.y; features[i+'x'] = point.x; features[i+'y'] = point.y; features[i+'z'] = point.z; }
+if (i == 133) { rex2 = point.x; rey2 = point.y; features[i+'x'] = point.x; features[i+'y'] = point.y; features[i+'z'] = point.z; }
+i++;
+});
+rix = (rix1 + rix2) / 2; features['rix'] = rix; riy = (riy1 + riy2) / 2; features['riy'] = riy;
+lix = (lix1 + lix2) / 2; features['lix'] = lix; liy = (liy1 + liy2) / 2; features['liy'] = liy;
+rex = (rex1 + rex2) / 2; features['rex'] = rex; rey = (rey1 + rey2) / 2; features['rey'] = rey;
+lex = (lex1 + lex2) / 2; features['lex'] = lex; ley = (ley1 + ley2) / 2; features['ley'] = ley;
+features['euclidean'] = Math.pow((lix - lex), 1) + Math.pow((liy - ley), 1);
+}
+
+async function load_gaze() {
+try {
+tf.loadGraphModel(modelPath_eye).then((model) => { eyegazeModel = model; }).catch(error => { console.error(error); });
+tf.loadGraphModel(modelPath_head).then((model) => { headgazeModel = model; }).catch(error => { console.error(error); });
+} catch (error) { console.error(error); }
+}
+
+async function startCamera() {
+try {
+stream = await navigator.mediaDevices.getUserMedia(constraintObj);
+video.srcObject = stream;
+video.onloadedmetadata = () => {
+video.play();
+mediaRecorder = new MediaRecorder(stream);
+mediaRecorder.start();
+mediaRecorder.ondataavailable = function(ev) { chunks.push(ev.data); };
+};
+} catch (error) { console.error(error); }
+}
+
+async function stopCamera() {
+if (stream) {
+mediaRecorder.stop();
+mediaRecorder.onstop = function() { blob = new Blob(chunks, {type: 'video/webm;'}); chunks = []; };
+stream.getTracks().forEach(track => track.stop());
+video.srcObject = null;
+}
+}
+
+let descriptors = [], dir_descriptors = [], faceMatcher, dir_faceMatcher;
+
+function terminateExam(reason) {
+if (examTerminated) return;
+examTerminated = true;
+clearInterval(timer);
+if (noFaceTimer) clearInterval(noFaceTimer);
+textArea.disabled = true;
+submitBtn.disabled = true;
+startBtn.disabled = true;
+alert(reason + " Exam will be submitted automatically.");
+forceSubmit();
+}
+
+function forceSubmit() {
+const formData = new FormData(document.querySelector('form'));
+formData.append('mode', JSON.stringify(mode));
+formData.append('jsonobject', JSON.stringify(keystrokeLog));
+formData.append('jsonobject_dir', JSON.stringify(directionLog));
+formData.append('jsonobject_landmark1', JSON.stringify(landmarklog1));
+formData.append('jsonobject_landmark2', JSON.stringify(landmarklog2));
+formData.append('jsonobject_dataset', JSON.stringify(dataset));
+formData.append('text', JSON.stringify(textArea.value));
+formData.append("video", new File([blob], 'video.webm', {type: 'video/webm'}));
+formData.append("screen", new File([screen_blob], 'screen.webm', {type: 'video/webm'}));
+fetch('/predict_datapoint', {method: 'POST', body: formData})
+.then(response => response.json())
+.then(data => { score.innerText = "VIOLATION - " + data.result; })
+.catch(error => { score.innerText = "Exam terminated due to violation"; });
+stopCamera();
+stopCapture();
+}
+
+async function captureImage() {
+try {
+await ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+const imag = await faceapi.fetchImage(canvas.toDataURL('image/jpeg'));
+const results = await faceapi.detectSingleFace(imag).withFaceLandmarks().withFaceDescriptor();
+
+if (!results && mode === 'real' && !examPaused && !examTerminated) {
+if (noFaceTimer === null) {
+noFaceTimer = setInterval(function() {
+noFaceSeconds++;
+if (noFaceSeconds >= NO_FACE_LIMIT) {
+clearInterval(noFaceTimer);
+noFaceTimer = null;
+noFaceSeconds = 0;
+faceAbsenceCount++;
+if (faceAbsenceCount > MAX_VIOLATIONS) {
+terminateExam("Face not detected for " + NO_FACE_LIMIT + " seconds multiple times.");
+} else {
+clearInterval(timer);
+examPaused = true;
+alert("Warning: No face detected. Strike " + faceAbsenceCount + " of " + (MAX_VIOLATIONS + 1) + ". Click OK to resume.");
+}
+}
+}, 1000);
+}
+} else {
+if (noFaceTimer !== null) { clearInterval(noFaceTimer); noFaceTimer = null; noFaceSeconds = 0; }
+}
+
+if (results) {
+if (mode == 'mock') {
+descriptors.push({descriptor: results.descriptor, label: reg_id});
+dir_descriptors.push({descriptor: results.descriptor, label: actual_dir});
+} else {
+const bestMatch = faceMatcher.findBestMatch(results.descriptor);
+if (bestMatch.distance > 0.5) {
+otherUserStrikeCount++;
+if (otherUserStrikeCount >= MAX_STRIKES) {
+terminateExam("Unauthorized user detected multiple times.");
+} else {
+alert("Warning: Unauthorized user detected. Strike " + otherUserStrikeCount + " of " + MAX_STRIKES);
+}
+}
+}
+}
+} catch (error) { console.error(error); }
+
+try {
+let img = await tf.browser.fromPixels(canvas);
+let smallImg = tf.div(tf.image.resizeBilinear(img, [250, 250]), tf.scalar(255.0));
+let t4d = tf.tensor4d(Array.from(tf.cast(smallImg, 'float32').dataSync()), [1, 250, 250, 3]);
+let predictions_eye = await eyegazeModel.predict(t4d).dataSync();
+xEye = predictions_eye[0]; yEye = predictions_eye[1];
+let predictions_head = await headgazeModel.predict(t4d).dataSync();
+xHead = predictions_head[0]; yHead = predictions_head[1];
+faces = await detector.estimateFaces(img, estimationConfig);
+faceLandmarkerResult = await faceLandmarker.detect(canvas);
+await drawBlendShapes(null, null, faceLandmarkerResult.faceBlendshapes, faces);
+} catch (error) { console.error(error); }
+}
+
+async function startCapture() {
+try {
+screenStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
+screen.srcObject = screenStream;
+screen.onloadedmetadata = () => {
+startBtn.style.display = 'block';
+screen.play();
+mediaRecorder_screen = new MediaRecorder(screenStream);
+mediaRecorder_screen.start();
+mediaRecorder_screen.ondataavailable = function(ev) { screen_chunks.push(ev.data); };
+}
+} catch (err) { console.error(err); }
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+load_model(); load_gaze(); createFaceLandmarker(); startCapture(); startCamera();
+screen_pixels = "{{data.screen_pixels}}"; screen_size = "{{data.screen_size}}";
+cam_pixels = "{{data.cam_pixels}}"; reg_id = "{{data.reg_id}}";
+name = "{{data.Name}}"; email_id = "{{data.email_id}}"; frame_rate = "{{data.frame_rate}}";
+const uniqueSequence = generateUniqueCharacterSequence(reg_id);
+document.getElementById('q').textContent = "Type the following characters: " + uniqueSequence;
+});
+
+async function stopCapture(evt) {
+if (screenStream) {
+mediaRecorder_screen.stop();
+mediaRecorder_screen.onstop = function() {
+screen_blob = new Blob([new Uint8Array(screen_chunks.reduce((acc, chunk) => acc.concat(Array.from(new Uint8Array(chunk))), []))], {type: 'video/webm'});
+screen_chunks = [];
+};
+screenStream.getTracks().forEach(track => track.stop());
+screen.srcObject = null; screen.style.display = 'none';
+}
+}
+
+function reset_var() {
+keystrokeLog = []; directionLog = []; landmarklog1 = []; landmarklog2 = []; dataset = [];
+eventid = 1; break_point = 0; previousText = "";
+document.getElementById('rm').textContent = 'Real Exam';
+document.getElementById('q').textContent = realExamQuestion;
+mode = 'real';
+}
+
+let event;
+function submitform(evt) {
+if (evt === 'stop') { score.innerText = "Invalid attempt.Score is 0."; return; }
+if (evt && evt.preventDefault) evt.preventDefault();
+const formData = new FormData(document.querySelector('form'));
+formData.append('mode', JSON.stringify(mode));
+formData.append('jsonobject', JSON.stringify(keystrokeLog));
+formData.append('jsonobject_dir', JSON.stringify(directionLog));
+formData.append('jsonobject_landmark1', JSON.stringify(landmarklog1));
+formData.append('jsonobject_landmark2', JSON.stringify(landmarklog2));
+formData.append('jsonobject_dataset', JSON.stringify(dataset));
+formData.append('text', JSON.stringify(textArea.value));
+formData.append("video", new File([blob], 'video.webm', {type: 'video/webm'}));
+formData.append("screen", new File([screen_blob], 'screen.webm', {type: 'video/webm'}));
+fetch('/predict_datapoint', {method: 'POST', body: formData})
+.then(response => response.json())
+.then(data => { 
+    console.log("Server response:", data);
+    if (data.score) {
+        score.innerText = data.score + " (" + data.status + ")";
+        marks = "Score: " + data.score + " | Status: " + data.status;
+    } else {
+        score.innerText = data.result;
+        marks = data.result;
+    }
+})
+.catch(error => { 
+    console.error(error); 
+    score.innerText = "Error calculating score";
+    marks = "Error calculating score";
+});
+
+textArea.disabled = true; textArea.value = ""; submitBtn.style.display = 'none';
+if (mode == 'mock') {
+mode = 'real'; textArea.placeholder = "You have given the mock test. Click start to begin real exam.";
+startBtn.style.display = 'block'; startBtn.disabled = false; sim_data = dataset;
+} else {
+mode = 'mock'; textArea.placeholder = "You have done your test.";
+startBtn.style.display = 'none'; startBtn.disabled = true;
+closeBtn.disabled = false; closeBtn.style.display = 'block';
+stopCamera(); stopCapture();
+}
+faceMatcher = new faceapi.FaceMatcher(descriptors.map(item => item.descriptor), 0.6);
+dir_faceMatcher = new faceapi.FaceMatcher(dir_descriptors.map(item => item.descriptor), 0.6);
+reset_var();
+}
+
+document.addEventListener('visibilitychange', function() {
+if (document.hidden && mode === 'real' && !examPaused && !examTerminated) {
+tabSwitchCount++;
+clearInterval(timer);
+examPaused = true;
+if (tabSwitchCount > MAX_VIOLATIONS) {
+terminateExam("Tab switching detected multiple times.");
+} else {
+alert("Warning: Tab switching detected. Strike " + tabSwitchCount + " of " + (MAX_VIOLATIONS + 1) + ". Do NOT switch tabs again.");
+}
+} else if (!document.hidden && examPaused && !examTerminated && mode === 'real') {
+examPaused = false;
+timer = setInterval(function() {
+count--;
+let str = Math.floor(count / 60).toString().padStart(2, '0') + ':' + (count % 60).toString().padStart(2, '0');
+document.getElementById('counter').innerText = str;
+if (count <= 0) { clearInterval(timer); submitform(null); alert("Time is up."); }
+}, 1000);
+}
+});
+
+startBtn.addEventListener('click', function(evt) {
+evt.preventDefault();
+textArea.placeholder = "Start typing here..."; textArea.disabled = false;
+submitBtn.disabled = false; submitBtn.style.display = 'block';
+startBtn.disabled = true; startBtn.style.display = 'none';
+closeBtn.disabled = true; closeBtn.style.display = 'none';
+count = mode === 'mock' ? 180 : 1800;
+document.getElementById('counter').innerText = mode === 'mock' ? '03:00' : '30:00';
+timer = setInterval(function() {
+count--;
+let str = Math.floor(count / 60).toString().padStart(2, '0') + ':' + (count % 60).toString().padStart(2, '0');
+document.getElementById('counter').innerText = str;
+if (count <= 0) { clearInterval(timer); submitform(null); alert("Time is up."); }
+}, 1000);
+});
+
+closeBtn.addEventListener('click', function(evt) {
+if (window.confirm("Do you want to close the window?")) {
+evt.preventDefault(); alert("Window is closing. Your marks are " + marks); window.close();
+} else evt.preventDefault();
+});
+
+submitBtn.addEventListener('click', function(evt) {
+if (window.confirm("Do you want to finish the test?")) {
+evt.preventDefault(); submitform(evt); clearInterval(timer);
+} else evt.preventDefault();
+});
+
+textArea.addEventListener('keydown', async function(evt) {
+downTime = new Date().getTime();
+if (break_point % 4 == 0) await captureImage();
+store();
+});
+
+textArea.addEventListener('keyup', async function(evt) {
+upTime = new Date().getTime(); actionTime = upTime - downTime;
+position = {x: textArea.selectionStart, y: textArea.selectionEnd};
+newText = textArea.value; words = newText.trim().split(/\s+/); wordCount = words.length;
+paragraphs = newText.split('\n\n'); paragraphCount = paragraphs.length;
+submitBtn.disabled = false;
+if (newText.length > previousText.length) { textChange = newText.slice(previousText.length); activity = 'Input'; }
+else if (newText.length < previousText.length) { textChange = previousText.slice(newText.length); activity = 'Remove/Cut'; }
+else { textChange = 'NoChange'; activity = 'Nonproduction'; }
+previousText = newText;
+for (const key in keyboardLayout) {
+if (keyboardLayout[key].includes(textChange.charAt(textChange.length - 1))) actual_dir = key;
+}
+});
+
+async function store() {
+logEntry = {id: reg_id, event_id: eventid, down_time: downTime, up_time: upTime, action_time: actionTime, activity: activity, down_event: 'keypress', up_event: 'keypress', text_change: textChange, cursor_position: position, word_count: wordCount};
+dirEntry = {id: reg_id, event_id: eventid, key: textChange, xEye: xEye, yEye: yEye, xHead: xHead, yHead: yHead, actual_dir: actual_dir};
+landmarkEntry1 = {id: reg_id, event_id: eventid, key: textChange, points: faces_1};
+landmarkEntry2 = {id: reg_id, event_id: eventid, key: textChange, categories: faces_2};
+dataEntry = {id: reg_id, key: textChange[textChange.length - 1], xEye: xEye, yEye: yEye, xHead: xHead, yHead: yHead, actual_dir: actual_dir, ...features};
+keystrokeLog.push(logEntry);
+if (break_point % 4 == 0) {
+directionLog.push(dirEntry); dataset.push(dataEntry);
+if (mode == 'real') {
+const result = findMostSimilarObject(sim_data, dataEntry);
+console.log('Similarity:', result.maxSimilarity);
+}
+landmarklog1.push(landmarkEntry1); landmarklog2.push(landmarkEntry2);
+}
+eventid++; break_point++;
+}
+</script>
+</body>
+</html>
